@@ -2,3 +2,7 @@
 - [x] Enforce the fixed 2-point reward and test verification calculations.
 - [x] Keep admin authorization checks server-side through the protected role-check function.
 - [ ] Add a dedicated key-message field; database migration access is unavailable, so key messages currently use reversible storage alongside the description.
+- [ ] Fix successful verification event persistence and confirm linked reward records.
+- [ ] Ensure admin analytics loads all events, reports accurate verification counts and scores, and updates live.
+- [ ] Add the admin-only Reset Metrics action, preserving advertisements, videos, questions, key messages, and settings.
+- [ ] Test analytics rules and verify the reset affects only view history.
