@@ -23,6 +23,7 @@ export type Database = {
           viewer_id: string
           watched_at: string
         }
+        ComputedFields: never
         Insert: {
           ad_id: string
           earned?: boolean
@@ -60,6 +61,7 @@ export type Database = {
           updated_at: string
           video_url: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           description?: string | null
@@ -88,6 +90,7 @@ export type Database = {
           role: Database["public"]["Enums"]["app_role"]
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           id?: string
           role: Database["public"]["Enums"]["app_role"]
