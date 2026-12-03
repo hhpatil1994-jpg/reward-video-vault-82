@@ -32,8 +32,26 @@ describe('understanding verification analytics', () => {
     expect(result.completedViews).toHaveLength(2);
     expect(result.verifiedViews).toHaveLength(1);
     expect(result.verifiedViews[0]?.understanding_score).toBe(100);
+    expect(result.verifiedViews[0]?.points_earned).toBe(2);
     expect(result.completedViews.find((view) => view.id === 'view-2')?.understanding_score).toBe(0);
     expect(result.understandingRate).toBe(50);
+  });
+
+  it('counts each successful verification and assigns a 0% score to failed views', () => {
+    const repeatedAttempts: AdViewEvent[] = [
+      { id: 'view-pass-1', viewer_id: 'viewer-a', ad_id: 'ad-1', points_earned: 0, watched_at: '2026-11-08T13:00:00Z', earned: false },
+      { id: 'reward-pass-1', viewer_id: 'viewer-a', ad_id: 'ad-1', points_earned: 2, watched_at: '2026-11-08T13:01:00Z', earned: true },
+      { id: 'view-pass-2', viewer_id: 'viewer-a', ad_id: 'ad-1', points_earned: 0, watched_at: '2026-11-08T13:02:00Z', earned: false },
+      { id: 'reward-pass-2', viewer_id: 'viewer-a', ad_id: 'ad-1', points_earned: 2, watched_at: '2026-11-08T13:03:00Z', earned: true },
+      { id: 'view-fail', viewer_id: 'viewer-b', ad_id: 'ad-1', points_earned: 0, watched_at: '2026-11-08T13:04:00Z', earned: false },
+    ];
+    const result = calculateUnderstandingAnalytics(repeatedAttempts, [{ id: 'ad-1', questions: [{ question: 'What is the message?' }] }]);
+
+    expect(result.verifiedViews).toHaveLength(2);
+    expect(result.verifiedViews.every((view) => view.understanding_score === 100)).toBe(true);
+    expect(result.completedViews.find((view) => view.id === 'view-fail')?.understanding_score).toBe(0);
+    expect(result.completedViews.find((view) => view.id === 'view-fail')?.points_earned).toBe(0);
+    expect(result.understandingRate).toBeCloseTo(200 / 3);
   });
 
   it('does not count direct rewards without an understanding check as verified', () => {
@@ -45,6 +63,19 @@ describe('understanding verification analytics', () => {
 
     expect(result.completedViews).toHaveLength(1);
     expect(result.completedViews[0]?.understanding_score).toBe(0);
+    expect(result.completedViews[0]?.points_earned).toBe(2);
+    expect(result.understandingRate).toBe(0);
+  });
+
+  it('does not count invalid failed-event points as a reward or verification', () => {
+    const invalidFailedEvent: AdViewEvent[] = [
+      { id: 'invalid-view', viewer_id: 'viewer-e', ad_id: 'ad-1', points_earned: 10, watched_at: '2026-11-08T14:00:00Z', earned: false },
+    ];
+    const result = calculateUnderstandingAnalytics(invalidFailedEvent, [{ id: 'ad-1', questions: [{ question: 'What is the message?' }] }]);
+
+    expect(result.completedViews[0]?.points_earned).toBe(0);
+    expect(result.completedViews[0]?.understanding_score).toBe(0);
+    expect(result.verifiedViews).toHaveLength(0);
     expect(result.understandingRate).toBe(0);
   });
 

@@ -1,5 +1,5 @@
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '@/integrations/supabase/client';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -16,6 +16,16 @@ import {
   DialogFooter,
 } from '@/components/ui/dialog';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { KeyRound } from 'lucide-react';
 
 import { 
@@ -61,6 +71,7 @@ interface AdminStats {
   totalUsers: number;
   totalViews: number;
   totalPointsDistributed: number;
+  successfulVerifications: number;
   understandingRate: number;
 }
 
@@ -74,6 +85,27 @@ interface ViewerRow {
   last_watched: string;
 }
 
+const fetchAllAdViewEvents = async (): Promise<AdViewEvent[]> => {
+  const pageSize = 1000;
+  const events: AdViewEvent[] = [];
+
+  for (let offset = 0; ; offset += pageSize) {
+    const { data, error } = await supabase
+      .from('ad_views')
+      .select('id, viewer_id, ad_id, points_earned, watched_at, earned')
+      .order('watched_at', { ascending: true })
+      .order('id', { ascending: true })
+      .range(offset, offset + pageSize - 1);
+
+    if (error) throw error;
+    const page = (data || []) as AdViewEvent[];
+    events.push(...page);
+    if (page.length < pageSize) break;
+  }
+
+  return events;
+};
+
 const AdminDashboard: React.FC = () => {
   const navigate = useNavigate();
   const [ads, setAds] = useState<Ad[]>([]);
@@ -84,8 +116,12 @@ const AdminDashboard: React.FC = () => {
     totalUsers: 0,
     totalViews: 0,
     totalPointsDistributed: 0,
+    successfulVerifications: 0,
     understandingRate: 0,
   });
+  const fetchViewersRequestId = useRef(0);
+  const [showResetMetricsDialog, setShowResetMetricsDialog] = useState(false);
+  const [resettingMetrics, setResettingMetrics] = useState(false);
   const [showUploadForm, setShowUploadForm] = useState(false);
   const [uploadData, setUploadData] = useState({
     title: '',
@@ -157,19 +193,16 @@ const AdminDashboard: React.FC = () => {
   }, []);
 
   const fetchViewers = async () => {
+    const requestId = ++fetchViewersRequestId.current;
     try {
-      const [{ data: viewData, error: viewsError }, { data: adData, error: adsError }] = await Promise.all([
-        supabase
-        .from('ad_views')
-        .select('id, viewer_id, ad_id, points_earned, watched_at, earned')
-        .order('watched_at', { ascending: false }),
+      const [all, { data: adData, error: adsError }] = await Promise.all([
+        fetchAllAdViewEvents(),
         supabase.from('advertisements').select('*'),
       ]);
 
-      if (viewsError) throw viewsError;
       if (adsError) throw adsError;
+      if (requestId !== fetchViewersRequestId.current) return;
 
-      const all = (viewData || []) as AdViewEvent[];
       const adsWithKeyMessages = (adData || []).map((ad) => {
         const adWithMessage = ad as typeof ad & { key_message?: string | null };
         return {
@@ -194,17 +227,59 @@ const AdminDashboard: React.FC = () => {
       setCompletedViewers(analytics.completedViews.map(toViewerRow));
       setVerifiedViewers(analytics.verifiedViews.map(toViewerRow));
 
-      const totalPoints = earnedRows.length * ADVERTISEMENT_REWARD_POINTS;
-      const uniqueViewers = new Set(all.map((row) => row.viewer_id)).size;
+      const totalPoints = analytics.completedViews.reduce((sum, view) => sum + (view.points_earned || 0), 0);
+      const uniqueViewers = new Set(analytics.completedViews.map((row) => row.viewer_id)).size;
       setStats(prev => ({
         ...prev,
         totalUsers: uniqueViewers,
         totalViews: analytics.completedViews.length,
         totalPointsDistributed: totalPoints,
+        successfulVerifications: analytics.verifiedViews.length,
         understandingRate: analytics.understandingRate,
       }));
     } catch (error: any) {
-      console.warn('Could not load viewers', error);
+      if (requestId === fetchViewersRequestId.current) {
+        console.warn('Could not load viewers', error);
+      }
+    }
+  };
+
+  const handleResetMetrics = async () => {
+    setResettingMetrics(true);
+    try {
+      const { data, error } = await supabase.functions.invoke('rewardad-metrics', {
+        body: { action: 'reset_metrics' },
+      });
+      if (error) throw error;
+      if (data?.success !== true) {
+        throw new Error(data?.error || 'Analytics could not be reset.');
+      }
+
+      fetchViewersRequestId.current += 1;
+      setCompletedViewers([]);
+      setVerifiedViewers([]);
+      setStats((current) => ({
+        ...current,
+        totalUsers: 0,
+        totalViews: 0,
+        totalPointsDistributed: 0,
+        successfulVerifications: 0,
+        understandingRate: 0,
+      }));
+      setShowResetMetricsDialog(false);
+      toast({
+        title: 'Metrics Reset',
+        description: 'Viewer and verification history was cleared. Advertisements and questions remain intact.',
+      });
+      await fetchViewers();
+    } catch (error: any) {
+      toast({
+        title: 'Reset failed',
+        description: error?.message || 'Analytics could not be reset.',
+        variant: 'destructive',
+      });
+    } finally {
+      setResettingMetrics(false);
     }
   };
 
@@ -463,7 +538,15 @@ const AdminDashboard: React.FC = () => {
             <h1 className="text-2xl font-bold text-gray-900">Admin Dashboard</h1>
             <p className="text-sm text-muted-foreground">Manage advertisements and monitor performance</p>
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button
+              variant="destructive"
+              onClick={() => setShowResetMetricsDialog(true)}
+              disabled={resettingMetrics}
+            >
+              <Trash2 className="mr-1 h-4 w-4" />
+              Reset Metrics
+            </Button>
             <Button
               variant="outline"
               onClick={() => setShowPasswordDialog(true)}
@@ -480,6 +563,36 @@ const AdminDashboard: React.FC = () => {
           </div>
         </div>
       </header>
+
+      <AlertDialog
+        open={showResetMetricsDialog}
+        onOpenChange={(open) => {
+          if (!resettingMetrics) setShowResetMetricsDialog(open);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Reset Metrics?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Reset all analytics metrics? Advertisements and verification questions will remain intact.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={resettingMetrics}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              asChild
+              onClick={(event) => {
+                event.preventDefault();
+                void handleResetMetrics();
+              }}
+            >
+              <Button variant="destructive" type="button" disabled={resettingMetrics}>
+                {resettingMetrics ? 'Resetting...' : 'Reset Metrics'}
+              </Button>
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <Dialog open={showPasswordDialog} onOpenChange={(open) => {
         setShowPasswordDialog(open);
@@ -547,7 +660,7 @@ const AdminDashboard: React.FC = () => {
 
       <div className="max-w-7xl mx-auto p-6">
         {/* Stats Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-6 mb-8">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-6 gap-6 mb-8">
           <motion.div
             initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}
@@ -620,6 +733,23 @@ const AdminDashboard: React.FC = () => {
             initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ delay: 0.45 }}
+          >
+            <Card className="border-l-4 border-primary">
+              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+                <CardTitle className="text-sm font-medium">Successful Verifications</CardTitle>
+                <TrendingUp className="h-4 w-4 text-primary" />
+              </CardHeader>
+              <CardContent>
+                <div className="text-2xl font-bold">{stats.successfulVerifications}</div>
+                <p className="text-xs text-muted-foreground">Passed checks with rewards recorded</p>
+              </CardContent>
+            </Card>
+          </motion.div>
+
+          <motion.div
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: 0.5 }}
           >
             <Card className="bg-gradient-to-r from-teal-600 to-cyan-600 text-white">
               <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">

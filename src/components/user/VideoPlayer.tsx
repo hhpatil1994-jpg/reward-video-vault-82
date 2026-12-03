@@ -28,8 +28,8 @@ interface Ad {
 
 interface VideoPlayerProps {
   ad: Ad;
-  onAdComplete: (earned: boolean) => void;
-  onVideoEnded?: () => void;
+  onAdComplete: (earned: boolean) => Promise<boolean>;
+  onVideoEnded?: () => Promise<boolean>;
 }
 
 const VideoPlayer: React.FC<VideoPlayerProps> = ({ ad, onAdComplete, onVideoEnded }) => {
@@ -70,7 +70,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ ad, onAdComplete, onVideoEnde
 
     const handleTimeUpdate = () => setCurrentTime(video.currentTime);
     const handleDurationChange = () => setDuration(video.duration);
-    const handleEnded = () => handleVideoEnd();
+    const handleEnded = () => { void handleVideoEnd(); };
     const handleError = () => {
       setVideoError(true);
       toast({
@@ -108,9 +108,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ ad, onAdComplete, onVideoEnde
       ) {
         return;
       }
-      if (event.data === 'videoEnded') {
-        handleVideoEnd();
-      }
+      if (event.data === 'videoEnded') void handleVideoEnd();
     };
 
     window.addEventListener('message', handleYouTubeMessage);
@@ -144,21 +142,24 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ ad, onAdComplete, onVideoEnde
     setIsMuted(!isMuted);
   };
 
-  const handleVideoEnd = () => {
-    setVideoCompleted(true);
+  const handleVideoEnd = async () => {
+    if (hasNotifiedEndRef.current) return;
+    hasNotifiedEndRef.current = true;
     setIsPlaying(false);
 
-    if (!hasNotifiedEndRef.current) {
-      hasNotifiedEndRef.current = true;
-      onVideoEnded?.();
+    const completionRecorded = await onVideoEnded?.();
+    if (completionRecorded === false) {
+      hasNotifiedEndRef.current = false;
+      return;
     }
+    setVideoCompleted(true);
 
     // Show the understanding check when verification questions are available.
     if (ad.questions && ad.questions.length > 0) {
       setShowUnderstandingCheck(true);
     } else {
       // Ads without verification questions reward completion directly.
-      handleRewardEarned(true);
+      await handleRewardEarned(true);
     }
   };
 
@@ -167,30 +168,9 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ ad, onAdComplete, onVideoEnde
     handleRewardEarned(passed);
   };
 
-  const handleRewardEarned = (earned: boolean) => {
-    setHasEarnedReward(earned);
-    
-    if (earned && (ad.questions?.length ?? 0) > 0) {
-      toast({
-        title: "Understanding Verified!",
-        description: `Key message successfully verified. Reward Earned: ${ad.reward_points} Points`,
-      });
-    } else if (earned) {
-      toast({
-        title: "Advertisement Completed!",
-        description: `Reward Earned: ${ad.reward_points} Points`,
-      });
-    } else {
-      toast({
-        title: "Understanding Not Verified",
-        description: "The key message was not verified. No reward was earned.",
-        variant: "destructive"
-      });
-    }
-    
-    setTimeout(() => {
-      onAdComplete(earned);
-    }, 2000);
+  const handleRewardEarned = async (earned: boolean) => {
+    const rewardRecorded = await onAdComplete(earned);
+    setHasEarnedReward(earned && rewardRecorded);
   };
 
   const formatTime = (time: number) => {

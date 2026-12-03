@@ -107,48 +107,75 @@ const UserDashboard: React.FC = () => {
     return viewerId;
   };
 
-  const recordView = async (earned: boolean, points: number) => {
-    if (!selectedAd) return;
+  const recordView = async (earned: boolean, points: number): Promise<boolean> => {
+    if (!selectedAd) return false;
     try {
-      const { error } = await supabase.from('ad_views').insert({
-        viewer_id: getViewerId(),
-        ad_id: selectedAd.id,
-        points_earned: points,
-        earned,
+      const { data, error } = await supabase.functions.invoke('rewardad-metrics', {
+        body: {
+          action: 'record_view',
+          viewer_id: getViewerId(),
+          ad_id: selectedAd.id,
+          points_earned: points,
+          earned,
+        },
       });
-      if (error && error.code !== '23505') throw error;
+      if (error) throw error;
+      return data?.success === true;
     } catch (err) {
       console.warn('Could not record ad view', err);
+      return false;
     }
   };
 
   const handleVideoEnded = async () => {
-    // Record completion (no reward yet)
-    await recordView(false, 0);
+    const recorded = await recordView(false, 0);
+    if (!recorded) {
+      toast({
+        title: 'View Not Recorded',
+        description: 'We could not save this view, so a reward cannot be issued.',
+        variant: 'destructive',
+      });
+    }
+    return recorded;
   };
 
-  const handleAdComplete = async (earned: boolean) => {
+  const handleAdComplete = async (earned: boolean): Promise<boolean> => {
+    let rewardRecorded = false;
     if (selectedAd && earned) {
-      const newStats = {
-        totalPoints: stats.totalPoints + ADVERTISEMENT_REWARD_POINTS,
-        adsWatched: stats.adsWatched + 1,
-        totalEarnings: stats.totalEarnings + ADVERTISEMENT_REWARD_POINTS
-      };
+      rewardRecorded = await recordView(true, ADVERTISEMENT_REWARD_POINTS);
+      if (rewardRecorded) {
+        const newStats = {
+          totalPoints: stats.totalPoints + ADVERTISEMENT_REWARD_POINTS,
+          adsWatched: stats.adsWatched + 1,
+          totalEarnings: stats.totalEarnings + ADVERTISEMENT_REWARD_POINTS
+        };
 
-      setStats(newStats);
-      localStorage.setItem('userStats', JSON.stringify(newStats));
+        setStats(newStats);
+        localStorage.setItem('userStats', JSON.stringify(newStats));
 
-      await recordView(true, ADVERTISEMENT_REWARD_POINTS);
-
-      const understandingWasChecked = (selectedAd.questions?.length ?? 0) > 0;
+        const understandingWasChecked = (selectedAd.questions?.length ?? 0) > 0;
+        toast({
+          title: understandingWasChecked ? "Understanding Verified!" : "Advertisement Completed!",
+          description: understandingWasChecked
+            ? `Key message successfully verified. Reward Earned: ${ADVERTISEMENT_REWARD_POINTS} Points`
+            : `Reward Earned: ${ADVERTISEMENT_REWARD_POINTS} Points`,
+        });
+      } else {
+        toast({
+          title: 'Reward Not Recorded',
+          description: 'We could not save the verification and reward. No points were added.',
+          variant: 'destructive',
+        });
+      }
+    } else {
       toast({
-        title: understandingWasChecked ? "Understanding Verified!" : "Advertisement Completed!",
-        description: understandingWasChecked
-          ? `Key message successfully verified. Reward Earned: ${ADVERTISEMENT_REWARD_POINTS} Points`
-          : `Reward Earned: ${ADVERTISEMENT_REWARD_POINTS} Points`,
+        title: 'Understanding Not Verified',
+        description: 'The key message was not verified. No reward was earned.',
+        variant: 'destructive',
       });
     }
     setSelectedAd(null);
+    return rewardRecorded;
   };
 
 

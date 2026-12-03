@@ -63,7 +63,9 @@ export function calculateUnderstandingAnalytics(
   );
   const sortedEvents = [...events].sort((a, b) => {
     const timeDifference = Date.parse(a.watched_at) - Date.parse(b.watched_at);
-    return timeDifference || Number(a.earned) - Number(b.earned);
+    return (Number.isFinite(timeDifference) ? timeDifference : 0)
+      || Number(a.earned) - Number(b.earned)
+      || a.id.localeCompare(b.id);
   });
   const completedViews: UnderstandingView[] = [];
   const unmatchedCompletions = new Map<string, number[]>();
@@ -74,6 +76,8 @@ export function calculateUnderstandingAnalytics(
     if (!event.earned) {
       const completionIndex = completedViews.push({
         ...event,
+        earned: false,
+        points_earned: 0,
         understanding_score: 0,
       }) - 1;
       const unmatched = unmatchedCompletions.get(pairKey) ?? [];
@@ -82,7 +86,7 @@ export function calculateUnderstandingAnalytics(
       return;
     }
 
-    if (!adsRequiringVerification.has(event.ad_id)) return;
+    if (!Number.isFinite(event.points_earned) || event.points_earned <= 0) return;
 
     const unmatched = unmatchedCompletions.get(pairKey) ?? [];
     const completionIndex = unmatched.shift();
@@ -94,9 +98,10 @@ export function calculateUnderstandingAnalytics(
 
     completedViews[completionIndex] = {
       ...completedViews[completionIndex],
+      earned: true,
       points_earned: event.points_earned,
-      understanding_score: 100,
-      verified_at: event.watched_at,
+      understanding_score: adsRequiringVerification.has(event.ad_id) ? 100 : 0,
+      ...(adsRequiringVerification.has(event.ad_id) ? { verified_at: event.watched_at } : {}),
     };
   });
 
