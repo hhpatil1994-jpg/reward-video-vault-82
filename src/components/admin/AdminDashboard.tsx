@@ -223,7 +223,6 @@ const AdminDashboard: React.FC = () => {
         points_earned: view.points_earned || 0,
         last_watched: view.verified_at || view.watched_at,
       });
-      const earnedRows = all.filter((row) => row.earned);
       setCompletedViewers(analytics.completedViews.map(toViewerRow));
       setVerifiedViewers(analytics.verifiedViews.map(toViewerRow));
 
